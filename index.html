@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AtomS3 WipeConsole — Sanitização Datacom</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --success: #16a34a;
+      --warn: #d97706;
+    }
+
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 640px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    h1 {
+      margin: 0 0 6px 0;
+      font-size: 1.25rem;
+    }
+
+    .subtitle {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: #7f1d1d;
+      color: #fecaca;
+    }
+
+    .badge.connected {
+      background: #14532d;
+      color: #bbf7d0;
+    }
+
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: white;
+      background: var(--primary);
+      transition: background 0.15s;
+    }
+
+    button:hover:not(:disabled) { background: var(--primary-hover); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-warn { background: var(--warn); }
+    .btn-warn:hover:not(:disabled) { background: #b45309; }
+
+    .btn-danger { background: var(--danger); }
+    .btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
+
+    .btn-secondary { background: #475569; }
+    .btn-secondary:hover:not(:disabled) { background: #334155; }
+
+    .actions-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .manual-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+
+    #terminal {
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      height: 290px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      line-height: 1.45;
+      color: #38bdf8;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .terminal-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>AtomS3-WipeConsole</h1>
+      <p class="subtitle">Sanitização Autônoma de Switches Datacom via BLE UART &amp; RS-232</p>
+    </div>
+
+    <div class="card status-bar">
+      <span id="statusBadge" class="badge">Desconectado</span>
+      <div>
+        <button id="btnConnect">Conectar BLE</button>
+        <button id="btnDisconnect" class="btn-secondary" disabled>Desconectar</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="actions-grid">
+        <button id="btnSimular" class="btn-warn" disabled>1. Simular Sanitização</button>
+        <button id="btnWipe" class="btn-danger" disabled>2. Executar Wipe Real</button>
+      </div>
+
+      <div class="manual-row">
+        <input type="text" id="cmdInput" placeholder="Comando manual (ex: show version)" disabled />
+        <button id="btnSend" disabled>Enviar</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="terminal">Aguardando conexão com AtomS3-WipeConsole...\n</div>
+      <div class="terminal-footer">
+        <button id="btnClear" class="btn-secondary">Limpar Tela</button>
+        <button id="btnDownload" class="btn-secondary">Baixar Relatório (.txt)</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const RX_CHAR_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"; // Escrita (App -> AtomS3)
+    const TX_CHAR_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"; // Notificação (AtomS3 -> App)
+
+    let bleDevice = null;
+    let rxCharacteristic = null;
+    let txCharacteristic = null;
+
+    const statusBadge = document.getElementById("statusBadge");
+    const btnConnect = document.getElementById("btnConnect");
+    const btnDisconnect = document.getElementById("btnDisconnect");
+    const btnSimular = document.getElementById("btnSimular");
+    const btnWipe = document.getElementById("btnWipe");
+    const cmdInput = document.getElementById("cmdInput");
+    const btnSend = document.getElementById("btnSend");
+    const terminal = document.getElementById("terminal");
+    const btnClear = document.getElementById("btnClear");
+    const btnDownload = document.getElementById("btnDownload");
+
+    function logTerminal(texto, adicionarTimestamp = false) {
+      if (adicionarTimestamp) {
+        const agora = new Date().toLocaleTimeString("pt-BR");
+        terminal.textContent += `[${agora}] ${texto}`;
+      } else {
+        terminal.textContent += texto;
+      }
+      terminal.scrollTop = terminal.scrollHeight;
+    }
+
+    function atualizarInterfaceConectado(conectado) {
+      statusBadge.textContent = conectado ? "Conectado: AtomS3-WipeConsole" : "Desconectado";
+      statusBadge.classList.toggle("connected", conectado);
+
+      btnConnect.disabled = conectado;
+      btnDisconnect.disabled = !conectado;
+      btnSimular.disabled = !conectado;
+      btnWipe.disabled = !conectado;
+      cmdInput.disabled = !conectado;
+      btnSend.disabled = !conectado;
+    }
+
+    async function enviarComandoBLE(comando) {
+      if (!rxCharacteristic) return;
+      try {
+        const encoder = new TextEncoder();
+        const data = encoder.encode(comando + "\n");
+        await rxCharacteristic.writeValue(data);
+        logTerminal(`\n> Enviado: ${comando}\n`, true);
+      } catch (err) {
+        logTerminal(`\n[ERRO ENVIO] ${err.message}\n`, true);
+      }
+    }
+
+    btnConnect.addEventListener("click", async () => {
+      if (!navigator.bluetooth) {
+        alert("Este navegador não suporta Web Bluetooth. Use o Google Chrome no Android ou PC.");
+        return;
+      }
+
+      try {
+        logTerminal("Procurando dispositivo AtomS3-WipeConsole...\n", true);
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "AtomS3" }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        bleDevice.addEventListener("gattserverdisconnected", () => {
+          logTerminal("\n[BLE] Dispositivo desconectado.\n", true);
+          atualizarInterfaceConectado(false);
+        });
+
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+
+        rxCharacteristic = await service.getCharacteristic(RX_CHAR_UUID);
+        txCharacteristic = await service.getCharacteristic(TX_CHAR_UUID);
+
+        await txCharacteristic.startNotifications();
+        txCharacteristic.addEventListener("characteristicvaluechanged", (event) => {
+          const decoder = new TextDecoder("utf-8");
+          const chunk = decoder.decode(event.target.value);
+          logTerminal(chunk, false);
+        });
+
+        logTerminal("Conectado com sucesso!\n", true);
+        atualizarInterfaceConectado(true);
+      } catch (error) {
+        logTerminal(`[FALHA BLE] ${error.message}\n`, true);
+      }
+    });
+
+    btnDisconnect.addEventListener("click", () => {
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      }
+    });
+
+    btnSimular.addEventListener("click", () => enviarComandoBLE("simular"));
+
+    btnWipe.addEventListener("click", () => {
+      const confirmar = confirm("Tem certeza que deseja disparar a rotina REAL de sanitização via RS-232?");
+      if (confirmar) {
+        enviarComandoBLE("wipe");
+      }
+    });
+
+    btnSend.addEventListener("click", () => {
+      const val = cmdInput.value.trim();
+      if (val) {
+        enviarComandoBLE(val);
+        cmdInput.value = "";
+      }
+    });
+
+    cmdInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") btnSend.click();
+    });
+
+    btnClear.addEventListener("click", () => {
+      terminal.textContent = "";
+    });
+
+    btnDownload.addEventListener("click", () => {
+      const conteudo = `RELATORIO DE SANITIZACAO - ATOMS3 WIPECONSOLE\nData: ${new Date().toLocaleString("pt-BR")}\n--------------------------------------------------\n${terminal.textContent}`;
+      const blob = new Blob([conteudo], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `log-sanitizacao-${Date.now()}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  </script>
+</body>
+</html>
